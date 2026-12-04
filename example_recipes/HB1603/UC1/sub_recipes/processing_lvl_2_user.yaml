@@ -11,10 +11,13 @@
 # WHAT THE STEPS MAP OVER AND START FROM
 #
 #   per_file_source must equal what levels 1 to 3 get, or the chain splits.
-#   Off the shared survey they are ${query_ncei.raw_urls} and
-#   ${crop_survey_range.ds_Sv}; off the raw-calibration path, the query
-#   narrowed to the dive files and ${crop_dive_range.ds_Sv}. Both are
-#   substituted textually.
+#   Off the shared survey they are ${query_ncei.raw_urls} and a checkpointed
+#   per-file Sv: ${crop_survey_range.ds_Sv}, or ${compute_sv.ds_Sv} for the
+#   uncropped water column. Off the raw-calibration path, the query narrowed
+#   to the dive files and ${crop_dive_range.ds_Sv}. Both are substituted
+#   textually. A step that is not checkpointed, such as ep_add_depth, makes
+#   every file whose results are not cached run its whole chain from raw just
+#   to find out whether a window touches it.
 #
 # HOW A DIVE CHAIN RUNS OVER A WHOLE SURVEY
 #
@@ -75,9 +78,9 @@ inputs:
   sv_source:
     type: str
     description: >
-      Per-file Sv this level starts from, as a step output reference:
-      ${crop_survey_range.ds_Sv} off the shared survey,
-      ${crop_dive_range.ds_Sv} off the raw-calibration path. Required.
+      Per-file Sv this level starts from, as a reference to a checkpointed
+      step: ${crop_survey_range.ds_Sv} or ${compute_sv.ds_Sv} off the shared
+      survey, ${crop_dive_range.ds_Sv} off the raw-calibration path. Required.
   # Wire it to plan_dives.windows. Any window list works, which lets the level
   # serve analyses other than the dives.
   dive_windows:

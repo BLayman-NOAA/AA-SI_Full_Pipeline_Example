@@ -1,0 +1,175 @@
+# HB1603 demo: smooth a time window of full resolution Sv.
+#
+# A small recipe for testing smooth_sv. It takes a window out of the demo
+# survey's per-file Sv, merges the files the window touches and smooths the
+# merged Sv with a moving average. The default window, 14:55 to 15:02 UTC,
+# crosses the boundary between two raw files at 14:58:28, so the average runs
+# across a file boundary.
+#
+# Run from this folder, after the demo survey:
+#
+#   aa-recipe run demo_survey_sv.yaml --cache-write-tier survey
+#   aa-recipe run demo_smooth_sv.yaml
+#
+# Caches, scratch and outputs go under ./demo, set in
+# demo_smooth_sv.config.yaml. The survey levels are included with the same
+# values as demo_survey_sv.yaml, so they load from the demo survey cache; keep
+# the two files in step.
+#
+# THE PAD AND THE TRIM
+#
+#   window_sv selects the window widened by window_pad on both sides, and
+#   smooth_window_sv trims back to the true window after smoothing. Every ping
+#   that is kept was then averaged over a full window, so its value is the one
+#   a whole survey run would give it. The pad is in time and only has to hold
+#   half of smooth_ping_num pings; smooth_sv warns when it does not.
+#
+# GAPS AND RANGE SPACING
+#
+#   smooth_sv does not average across a gap longer than smooth_max_gap, or
+#   across a change in range spacing, such as a pulse length change between
+#   two files. The pings on either side are smoothed separately. The default
+#   window has neither, so it is smoothed as one run.
+
+recipe:
+  name: "hb1603_demo_smooth_sv"
+  description: "A window of full resolution Sv from three HB1603 raw files, merged and smoothed with a moving average."
+  version: "1.0"
+  author: "<Your Name>"
+  schema_version: "1"
+
+inputs:
+
+  # These three must match demo_survey_sv.yaml, or the survey levels recompute.
+
+  cal_input_folder:
+    type: path
+    default: "../calibration_files/HB201607_cal"
+    description: "Folder of manufacturer calibration files (.cal for EK60, .xml for EK80), a local path or a gs:// URL."
+  calibration_output_dir:
+    type: path
+    default: "./demo/outputs/calibration"
+    description: "Root folder the calibration artifacts are written under."
+  crop_max_range_m:
+    type: float
+    default: 1800.0
+    description: "Range ceiling in metres; samples beyond it are dropped even if they hold data. Changing it recomputes the whole survey Sv."
+
+  # Yours to vary: everything below changes only this recipe's steps.
+
+  window_start:
+    type: str
+    default: "2016-08-14T14:55:00"
+    description: "Inclusive ISO UTC start of the window that is smoothed."
+  window_end:
+    type: str
+    default: "2016-08-14T15:02:00"
+    description: "Inclusive ISO UTC end of the window that is smoothed."
+  window_pad:
+    type: str
+    default: "60s"
+    description: >
+      Duration selected past each end of the window so its first and last
+      pings are smoothed from a full window, such as "60s". Trimmed off after
+      smoothing.
+  smooth_ping_num:
+    type: int
+    default: 7
+    description: "Moving average length along ping_time, an odd number of pings."
+  smooth_range_sample_num:
+    type: int
+    default: 21
+    description: "Moving average length along range_sample, an odd number of samples."
+  smooth_max_gap:
+    type: str
+    default: "60s"
+    description: >
+      Longest time between two pings the moving average may cross, such as
+      "60s". Pings either side of a longer gap are smoothed separately.
+  plot_max_depth:
+    type: float
+    default: 300.0
+    description: "Deepest depth in metres shown on the two echograms."
+
+steps:
+
+  # The demo survey tier, included as demo_survey_sv.yaml includes it.
+
+  - include: sub_recipes/processing_lvl_0_survey.yaml
+    input_overrides:
+      cal_input_folder: ${inputs.cal_input_folder}
+      calibration_output_dir: ${inputs.calibration_output_dir}
+      file_time_start: "2016-08-14T14:40:00"
+      file_time_end: "2016-08-14T15:25:00"
+
+  - include: sub_recipes/processing_lvl_1_per_file.yaml
+    input_overrides:
+      per_file_source: ${query_ncei.raw_urls}
+
+  - include: sub_recipes/processing_lvl_2_survey.yaml
+    input_overrides:
+      per_file_source: ${query_ncei.raw_urls}
+      calibration_dict: ${build_cal_mapping.calibration_dict}
+      mapping_dict: ${build_cal_mapping.mapping_dict}
+      crop_max_range_m: ${inputs.crop_max_range_m}
+
+  # Per file: the padded window's pings, or nothing. Declared directly after
+  # the include so it joins the mapped chain. Checkpointed because the fan-in
+  # collects it after read_raw has disposed its scratch.
+  - id: window_sv
+    op: select_ping_time_range
+    map_over: ${query_ncei.raw_urls}
+    checkpoint: always
+    inputs:
+      ds_Sv: ${crop_survey_range.ds_Sv}
+    params:
+      start: ${inputs.window_start}
+      end: ${inputs.window_end}
+      pad: ${inputs.window_pad}
+      allow_empty: true
+
+  # The files the padded window touched, as one dataset. Raw pings never
+  # overlap between files, so a plain concatenation is exact.
+  - id: merge_window_sv
+    op: merge_datasets
+    collect: ${window_sv.ds_Sv}
+    inputs:
+      datasets: ${window_sv.ds_Sv}
+    params:
+      dim: "ping_time"
+
+  # Smoothed across the file boundary, then trimmed to the true window.
+  - id: smooth_window_sv
+    op: smooth_sv
+    checkpoint: always
+    inputs:
+      ds_Sv: ${merge_window_sv.merged}
+    params:
+      ping_num: ${inputs.smooth_ping_num}
+      range_sample_num: ${inputs.smooth_range_sample_num}
+      max_gap: ${inputs.smooth_max_gap}
+      start: ${inputs.window_start}
+      end: ${inputs.window_end}
+
+  # The window before and after smoothing, on the same axes.
+
+  - id: plot_window_sv
+    op: plot_sv_echogram
+    inputs:
+      ds_Sv: ${merge_window_sv.merged}
+    params:
+      max_depth: ${inputs.plot_max_depth}
+      time_min: ${inputs.window_start}
+      time_max: ${inputs.window_end}
+
+  - id: plot_smoothed_sv
+    op: plot_sv_echogram
+    inputs:
+      ds_Sv: ${smooth_window_sv.ds_Sv}
+    params:
+      max_depth: ${inputs.plot_max_depth}
+
+outputs:
+  smoothed_sv:
+    step_id: smooth_window_sv
+    output_name: ds_Sv

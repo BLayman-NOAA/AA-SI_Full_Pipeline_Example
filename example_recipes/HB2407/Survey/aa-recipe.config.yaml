@@ -1,0 +1,46 @@
+# Run configuration for the HB2407 survey recipes.
+#
+# Picked up automatically by any recipe in this folder.
+#
+# THE TWO CACHES
+#
+#   user_cache_dir    this analyst's work
+#   survey_cache_dir  the shared survey Sv and the cruise pyramid, read by
+#                     everyone
+#
+#   A normal run reads both and writes only the user tier. Building the shared
+#   artifact is a deliberate, separate act:
+#
+#     aa-recipe run survey_echogram_pyramid.yaml --cache-write-tier survey
+#
+#   which reads and writes the survey tier only. cache_write_tier is
+#   deliberately not settable here, so no ordinary run can write to the tier
+#   other people depend on by accident.
+#
+# temp_dir MUST BE LOCAL AND ON A DISK WITH ROOM
+#
+#   Each raw file is converted to a zarr store here, deleted when its instance
+#   finishes: about 0.3 GB a worker. The raw file itself is first copied to the
+#   system temp folder (TMPDIR), 0.2 GB a worker, and removed once converted.
+#   Twelve workers need under 10 GB between the two.
+#
+# outputs_dir must stay local: the calibration artifacts are written with
+# pathlib, not fsspec.
+
+user_cache_dir: gs://ggn-nmfs-aa-prod-1-data/derived_products/brett.layman
+temp_dir: ./exe_temp
+outputs_dir: ./outputs
+
+survey_cache_dir: gs://ggn-nmfs-aa-prod-1-data/derived_products/Shared_Cache/Henry_B._Bigelow/HB2407
+
+# One raw file per worker at a time. A full file's chain peaks near 4 GiB of
+# memory, so size dask_workers to the machine's memory before its cores: about
+# one worker per 5 GiB. Twelve suits a 64 GB workstation.
+executor: dask
+dask_workers: 12
+
+# Remote reads need the gcs extra and application-default credentials:
+#   pip install "aa-recipe-manager[gcs]"
+#   gcloud auth application-default login
+# storage_options:
+#   token: /path/to/service-account.json

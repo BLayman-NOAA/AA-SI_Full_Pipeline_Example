@@ -1,0 +1,185 @@
+# HB2407 survey Sv and echogram pyramid: the whole cruise, built once.
+#
+# Every raw file in the cruise folder, all five frequencies, in one run that
+# leaves two things in the shared survey cache: the per-file Sv other recipes
+# start from, and the level-of-detail store EchogramGL opens.
+#
+#   aa-recipe run survey_echogram_pyramid.yaml --cache-write-tier survey
+#
+#   level 0 (survey)   raw folder listing, channel scan, calibration files and
+#                      mapping
+#   level 1, 2a        per file: raw ingest, Sv, surface-referenced depth,
+#                      range crop. The shared Sv is crop_survey_range.
+#   level 2b (viewer)  per file: split-beam angles, phase-aware seabed line,
+#                      surface and seabed masks, noise removal
+#   level 3 (viewer)   per file: sparse mask, MVBS on the pinned depth grid;
+#                      fan in to one survey-wide MVBS store
+#   pyramid            plan segments, build each, merge: the viewer store
+#
+# Run it from this folder: the executor, worker count and both cache locations
+# come from aa-recipe.config.yaml beside this file, and the calibration folder
+# is given relative to it.
+#
+# WHAT THIS RUN COSTS
+#
+#   1554 raw files, 287 GiB, about 200 MB and 3330 pings each. Every file is
+#   copied from the bucket, calibrated, given angles, bottom-picked, masked,
+#   denoised and binned. On a laptop with local disks one full file takes about
+#   a minute and peaks near 4 GiB of memory, so the run is a few hours on
+#   twelve workers. The Sv, the seabed line and the per-file MVBS are
+#   checkpointed per file, so an interrupted run resumes where it stopped; the
+#   pyramid itself takes minutes, and changing only its settings reruns only
+#   the pyramid.
+#
+#   The shared Sv is the bulk of what is stored: about 360 MiB at
+#   crop_survey_range for a full file, near 550 GiB for the cruise. The viewer
+#   store is a few GiB.
+#
+# WHAT A USER RECIPE REUSES
+#
+#   Include the first three sub-recipes with the same overrides and input
+#   values and the survey is a cache hit: crop_survey_range and
+#   compute_transducer_depth per file, the calibration mapping once, with the
+#   steps above them never run. The values on those three includes are frozen
+#   for that reason. Changing one, or the contents of the raw folder,
+#   recomputes the survey.
+#
+# VALUES SET HERE
+#
+#   Each include states the values its level runs with. A literal on an
+#   include replaces the sub-recipe's input, so --input reaches only the
+#   inputs declared below; edit a literal here to change it.
+#
+# TESTING ON A SUBSET FIRST
+#
+#   Every per-file step maps over the raw folder listing, so a window is all a
+#   subset needs:
+#
+#     aa-recipe run survey_echogram_pyramid.yaml \
+#       --config local_test.config.yaml \
+#       --input file_time_start=2024-10-12T04:00 \
+#       --input file_time_end=2024-10-12T07:00
+#
+#   That is three files over a 55 to 70 m seabed, inside the span of the
+#   Echoview lines in ../seabed_lines. local_test.config.yaml keeps the caches
+#   in this folder and runs one file at a time; without it the window runs
+#   under aa-recipe.config.yaml and writes to the user cache on the bucket. A
+#   windowed run is a separate cache lineage: it computes its own Sv and the
+#   full run reuses nothing from it, so run the full survey with the window
+#   unset.
+#
+# Check the shape before a long run:
+#   aa-recipe dry-run survey_echogram_pyramid.yaml --visualize
+
+recipe:
+  name: "hb2407_survey_echogram_pyramid"
+  description: "The whole HB2407 cruise: per-file Sv for the shared survey cache, and an EchogramGL pyramid of per-file MVBS on depth, five frequencies, seabed masked by the phase-aware picker."
+  version: "1.0"
+  author: "<Your Name>"
+  schema_version: "1"
+
+inputs:
+  # fingerprint_mode: auto hashes the folder's listing, not its location.
+  raw_input_folder:
+    type: path
+    default: "gs://ggn-nmfs-aa-prod-1-data/HDD/Henry_B_Bigelow/HB2407/Echosounder/Data/Raw"
+    fingerprint_mode: auto
+    description: "Folder of raw .raw files, a local path or a gs:// URL."
+  # The repo's copy of the five 2024-11-12 reports, the same files as the
+  # bucket's Calibration/Manufacturer_Reports apart from line endings. The
+  # bucket folder also holds the 18 kHz report a second time
+  # (...018kHz-checkpoint.xml), which makes 18 kHz match two calibrations and
+  # stops the run, so it cannot be used as it is.
+  cal_input_folder:
+    type: path
+    default: "../HB2407_calibration_files"
+    description: >
+      Folder of manufacturer calibration files (.cal for EK60, .xml for EK80),
+      a local path or a gs:// URL.
+  file_time_start:
+    type: str
+    required: false
+    description: >
+      Optional inclusive ISO datetime, for a test run, matched to the
+      D{YYYYMMDD}-T{HHMMSS} time in each raw file name; files at or after it
+      are processed. Unset takes every file.
+    warn_if_set: "Only raw files inside the time window are processed, in a cache lineage of their own. Leave it unset for the survey run."
+  file_time_end:
+    type: str
+    required: false
+    description: >
+      Optional inclusive ISO datetime, for a test run, matched to the
+      D{YYYYMMDD}-T{HHMMSS} time in each raw file name; files at or before it
+      are processed. Unset takes every file.
+    warn_if_set: "Only raw files inside the time window are processed, in a cache lineage of their own. Leave it unset for the survey run."
+  # Used by the survey crop and the viewer's own crop. HB2407 recorded to
+  # between 490 and 506 m in every file.
+  crop_max_range_m:
+    type: float
+    default: 500.0
+    description: "Range ceiling in metres; samples beyond it are dropped even if they hold data. Changing it recomputes the whole survey Sv."
+
+steps:
+
+  # Survey levels: frozen once the survey cache is built.
+
+  - include: sub_recipes/processing_lvl_0_survey.yaml
+    input_overrides:
+      raw_input_folder: ${inputs.raw_input_folder}
+      cal_input_folder: ${inputs.cal_input_folder}
+      file_time_start: ${inputs.file_time_start}
+      file_time_end: ${inputs.file_time_end}
+      calibration_outputs: "calibration"
+      cruise_id: "HB2407"
+      record_author: "<Your Name>"
+      conflict_resolution: "error"
+
+  - include: sub_recipes/processing_lvl_1_per_file.yaml
+    input_overrides:
+      per_file_source: ${initial_setup.raw_file_paths}
+      sonar_model: "EK80"
+      ping_time_chunk: 1000
+
+  - include: sub_recipes/processing_lvl_2_survey.yaml
+    input_overrides:
+      per_file_source: ${initial_setup.raw_file_paths}
+      calibration_dict: ${build_cal_mapping.calibration_dict}
+      mapping_dict: ${build_cal_mapping.mapping_dict}
+      datum_correction_m: -1.0
+      use_heave: true
+      heave_sign: 1.0
+      crop_max_range_m: ${inputs.crop_max_range_m}
+
+  # Viewer levels
+
+  - include: sub_recipes/processing_lvl_2_viewer_seabed.yaml
+    input_overrides:
+      crop_max_range_m: ${inputs.crop_max_range_m}
+      seabed_channel: "38"
+      seabed_max_slope_deg: 30.0
+      seabed_max_gap_s: 600.0
+      seabed_line: "leading_edge"
+      seafloor_buffer_m: 2.0
+      surface_depth_m: 5.0
+      frequencies_to_mask: []
+      noise_range_sample_num: 10
+      noise_ping_num: 5
+      noise_snr_threshold: "3.0dB"
+      noise_background_max: null
+
+  - include: sub_recipes/processing_lvl_3_viewer.yaml
+    input_overrides:
+      range_bin: "2m"
+      ping_time_bin: "2s"
+      range_var: "depth"
+      grid_max_depth: "510m"
+      nan_threshold: 0.9
+      viewer_chunk_ping_time: 2048
+
+  - include: sub_recipes/viewer_pyramid.yaml
+    input_overrides:
+      gridded_sv: ${rechunk_viewer_mvbs.ds_Sv}
+      pyramid_range_var: "depth"
+      pyramid_levels: 11
+      pyramid_segment_columns: 16384
+      pyramid_aggregation: "linear_mean"

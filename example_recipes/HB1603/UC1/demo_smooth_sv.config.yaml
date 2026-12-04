@@ -1,0 +1,14 @@
+# Run configuration for demo_smooth_sv.yaml, found by the
+# <recipe_stem>.config.yaml rule ahead of aa-recipe.config.yaml.
+#
+# Everything is local, under ./demo, relative to this folder: run from here.
+# The demo config files hold the same values, so this recipe reads the survey
+# tier the demo survey wrote and shares the user tier with the other demos.
+# Raw files stream from NCEI over public HTTPS and need no credentials.
+
+user_cache_dir: ./demo/user
+survey_cache_dir: ./demo/survey_cache
+temp_dir: ./demo/exe_temp
+outputs_dir: ./demo/outputs
+
+executor: sequential

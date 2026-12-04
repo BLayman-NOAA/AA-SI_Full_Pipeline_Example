@@ -2,8 +2,6 @@
 # <recipe_stem>.config.yaml rule ahead of aa-recipe.config.yaml.
 #
 # Everything is local, under ./demo, relative to this folder: run from here.
-# demo_survey_sv.config.yaml and demo_dive_analysis.config.yaml hold the same
-# values, so the dive analysis reads the survey tier the demo survey wrote.
 # Raw files stream from NCEI over public HTTPS and need no credentials.
 
 # Kept short on purpose. Windows without long path support stops at 260

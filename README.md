@@ -58,6 +58,13 @@ which the script runs at the end. Note that `poetry update` replaces any local
 editable overrides with the GitHub versions, so re-run your `pip install -e`
 commands afterwards if you develop against sibling checkouts.
 
+The recipe manager is the exception. When a clone sits beside this repo at
+`../AA-SI_recipe_manager`, the script reinstalls it as an editable install
+after the update, because the browser client is built inside the clone. The
+clone is used as it stands: the script prints its branch and commit and says
+when it has uncommitted changes, but does not pull it. Pass `--no-editable` to
+keep the GitHub copy instead.
+
 ### Running the Notebooks
 
 After installation, open any notebook in `example_notebooks/` with JupyterLab or VS Code:

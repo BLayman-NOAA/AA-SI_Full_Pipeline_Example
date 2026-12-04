@@ -79,8 +79,11 @@ inputs:
 
 steps:
 
+  # The file and window lists are checkpointed so the mapped steps' saved
+  # outputs can be found without a run, for example to view them.
   - id: initial_setup
     op: initial_setup
+    checkpoint: always
     params:
       raw_input_folder: ${inputs.path_raw}
       raw_file_names: ${inputs.raw_file_names}
@@ -88,6 +91,7 @@ steps:
   # Declared before the per file chain so the chain stays contiguous.
   - id: plan_windows
     op: plan_time_windows
+    checkpoint: always
     inputs:
       raw_file_paths: ${initial_setup.raw_file_paths}
     params:

@@ -9,7 +9,7 @@
 #
 #   plan              read the dive configs, one window per dive
 #   level 0 (user)    the survey's catalogue and calibration mapping, loaded
-#   level 1, 2a       the survey's per-file Sv, a cache hit at crop_survey_range
+#   level 1, 2a       the survey's per-file Sv, a cache hit at compute_sv
 #   level 2b (user)   per file, inside the dive windows: surface, frequency and
 #                     seabed masks, then noise removal
 #   level 3 (user)    per file: sparse mask, grid, per-cell CV; fan in to the
@@ -135,8 +135,10 @@ steps:
       per_file_source: ${query_ncei.raw_urls}
       # The uncropped per-file Sv, so the dives see the whole water column down
       # to the seabed line (up to 2343 m on these dives). The survey's 1800 m
-      # crop stays as it is for the shared cache.
-      sv_source: ${ep_add_depth.ds_Sv}
+      # crop stays as it is for the shared cache. compute_sv is checkpointed;
+      # ep_add_depth is not and needs the raw file, so reading it would read
+      # every raw file again. dive_depth adds the depth.
+      sv_source: ${compute_sv.ds_Sv}
       dive_windows: ${plan_dives.windows}
       ping_time_bin: ${inputs.ping_time_bin}
       # 0.0 makes depth equal echo_range, as the reference analysis binned it.

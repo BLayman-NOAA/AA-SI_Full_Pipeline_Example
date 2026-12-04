@@ -10,15 +10,15 @@
 #
 # Files stream from NCEI over HTTPS, as in survey_sv.yaml. Caches, scratch and
 # outputs go under ./demo, set in demo_survey_sv.config.yaml. Run from this
-# folder, the survey first:
+# folder:
 #
 #   aa-recipe run demo_survey_sv.yaml --cache-write-tier survey
-#   aa-recipe run demo_dive_analysis.yaml
 #
-# demo_dive_analysis.yaml includes these levels with the same values, so they
-# load from the demo survey cache; keep the two files in step. The narrowed
-# query is a parent of every per-file step, so the demo caches are separate
-# from the full cruise cache.
+# demo_smooth_sv.yaml includes these levels with the same values, so they load
+# from the demo survey cache; keep the two files in step.
+# demo_dive_analysis.yaml queries its own window and computes its own Sv, so
+# it reads nothing from this cache. The narrowed query is a parent of every
+# per-file step, so the demo caches are separate from the full cruise cache.
 
 recipe:
   name: "hb1603_demo_survey_sv"

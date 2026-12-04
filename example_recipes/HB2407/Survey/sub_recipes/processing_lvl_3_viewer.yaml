@@ -1,0 +1,131 @@
+# Processing level 3 (viewer): sparse masking and MVBS for the whole survey.
+#
+#   [per file]  mask_sparse_bins -> compute_mvbs (pinned depth grid)
+#   [fan-in]    merge every file -> rechunk -> the survey MVBS store
+#
+# The per-file steps continue the chain from processing_lvl_2_viewer_seabed.yaml,
+# so include this file directly after it.
+#
+# WHY THE VIEWER IS BUILT FROM MVBS AND NOT FROM Sv
+#
+#   A pyramid needs one vertical axis for the survey, and range_sample is not
+#   one (processing_lvl_2_survey.yaml). compute_mvbs bins by the value of
+#   depth, so with a pinned grid_max_depth every file shares one axis. Depth,
+#   not echo_range, because the viewer only layers stores with the same
+#   vertical reference.
+#
+# THE GRID IS THE FINEST HB2407 ANALYSIS GRID BY DEFAULT
+#
+#   2 m by 2 s, as Herring_10-15_windowed.yaml bins, with time bins on a global
+#   origin, so a cluster-label layer on that grid registers cell for cell and
+#   one on the 4 m by 4 s grid covers whole cells. At level zero that is over
+#   two million columns by 256 rows by 5 channels, more than 20 GB before
+#   compression and about 4 GB stored, most of it empty below the seabed. A
+#   context-only store can be far coarser: 5 m by 10 s is about a twelfth of
+#   that.
+#
+# The per-file MVBS is checkpointed: it is the chain's surviving output, so an
+# interrupted run resumes and the fan-in reloads durable artifacts.
+
+recipe:
+  name: "hb2407_processing_lvl_3_viewer"
+  description: "Per-file sparse masking and MVBS on a pinned depth grid, fanned in to one survey-wide store."
+  version: "1.0"
+  author: "<Your Name>"
+  schema_version: "1"
+
+inputs:
+  range_bin:
+    type: str
+    default: "2m"
+    description: >
+      Depth bin height of the MVBS grid, as a length string such as "2m". The
+      sparse-bin mask uses the same bin.
+  ping_time_bin:
+    type: str
+    default: "2s"
+    description: >
+      Ping-time bin width of the MVBS grid, as a duration string such as
+      "2s". The sparse-bin mask uses the same bin.
+  range_var:
+    type: str
+    default: "depth"
+    description: >
+      Variable the bins are built on: "depth" (below the surface, shared
+      across files and channels) or "echo_range" (from the transducer face).
+      Keep "depth" to layer this store with an analysis store.
+  # 510m clears the 500 m range crop plus the transducer depth, about 7 m.
+  # Pinning also keeps the step lazy.
+  grid_max_depth:
+    type: str
+    default: "510m"
+    description: >
+      Deepest depth the bins cover, such as "510m", pinned so every file
+      shares one axis. It must clear the range crop plus the transducer depth;
+      deeper samples are dropped.
+  # A 2 m by 2 s bin holds about twenty five samples, so 0.9 drops a bin that
+  # kept fewer than three. On D20241106-T112001 (seabed near 105 m) that drew
+  # 95 to 98% of the water column on every channel; 0.5 drew 84% and left
+  # holes wherever the water was quiet, and 0.99 looked the same as 0.9. Lower
+  # it if deep water on the high frequencies draws as speckle.
+  nan_threshold:
+    type: float
+    default: 0.9
+    description: "Fraction of NaN samples (0 to 1) above which the sparse-bin mask drops a bin."
+  viewer_chunk_ping_time:
+    type: int
+    default: 2048
+    description: >
+      Ping-time chunk size of the survey MVBS store; the pyramid build reads it
+      in segments, so a few chunks per segment suits it.
+
+steps:
+
+  - id: viewer_mask_sparse
+    op: mask_sparse_bins
+    map_over: ${initial_setup.raw_file_paths}
+    inputs:
+      ds_Sv: ${viewer_remove_noise.ds_Sv}
+    params:
+      range_bin: ${inputs.range_bin}
+      ping_time_bin: ${inputs.ping_time_bin}
+      range_var: ${inputs.range_var}
+      nan_threshold: ${inputs.nan_threshold}
+
+  - id: viewer_file_mvbs
+    op: compute_mvbs
+    map_over: ${initial_setup.raw_file_paths}
+    checkpoint: always
+    inputs:
+      ds_Sv: ${viewer_mask_sparse.ds_Sv}
+    params:
+      range_bin: ${inputs.range_bin}
+      ping_time_bin: ${inputs.ping_time_bin}
+      range_var: ${inputs.range_var}
+      range_var_max: ${inputs.grid_max_depth}
+
+  # Fan-in: safe because every file shares one depth axis.
+
+  # Time bins anchor to a global origin, so a file boundary inside a bin makes
+  # both files emit it; the mean, weighted by each file's ping count, keeps the
+  # index unique. Recording gaps are not filled, so the columns are recorded
+  # time laid end to end.
+  #
+  # Not checkpointed: the rechunk below is, and writing both would store the
+  # survey twice.
+  - id: merge_viewer_mvbs
+    op: merge_datasets
+    collect: ${viewer_file_mvbs.ds_MVBS}
+    inputs:
+      datasets: ${viewer_file_mvbs.ds_MVBS}
+    params:
+      dim: "ping_time"
+      on_duplicate: "mean"
+
+  - id: rechunk_viewer_mvbs
+    op: rechunk_dataset
+    checkpoint: always
+    inputs:
+      ds_Sv: ${merge_viewer_mvbs.merged}
+    params:
+      ping_time_chunk: ${inputs.viewer_chunk_ping_time}

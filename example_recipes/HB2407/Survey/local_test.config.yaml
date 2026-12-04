@@ -1,0 +1,21 @@
+# Run configuration for trying the HB2407 survey recipes on a laptop.
+#
+# Not picked up automatically: pass it with --config, together with a time
+# window, so nothing is read from or written to the shared bucket caches.
+#
+#   aa-recipe run survey_echogram_pyramid.yaml --config local_test.config.yaml \
+#     --input file_time_start=2024-11-06T09:02:05 \
+#     --input file_time_end=2024-11-06T14:24:05
+#
+# That is the eight files of the 6 November herring window. The recipe header
+# gives a shorter one, three files on 12 October.
+#
+# The raw files are still read from the bucket, so it needs credentials. A
+# full file leaves about 370 MB in recipe_cache and peaks near 4 GiB of
+# memory, which is why the executor is sequential here.
+
+user_cache_dir: ./recipe_cache
+temp_dir: ./exe_temp
+outputs_dir: ./outputs
+
+executor: sequential
